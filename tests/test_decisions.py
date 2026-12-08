@@ -63,3 +63,39 @@ class PrintPlacementTests(EvidenceCase):
         current = self.find()
         self.assertEqual(current["decision"]["state"], "credit_review_required")
         self.assertIn("alternate-credit", {row["document"] for row in current["citations"]})
+
+    def test_tied_licenses_yield_one_primary_plan_and_notes(self):
+        self.seed()
+        self.amend("bulletin-9", {"quotation": "另一份同等授权札记。"})
+        found = self.find()
+        self.assertEqual(found["decision"]["state"], "placement_reusable")
+        self.assertEqual(found["decision"]["license_box"], self.sample["first"]["license_box"])
+        self.assertEqual(found["decision"]["alternate_licenses"], ["bulletin-9"])
+        self.assertEqual([row["document"] for row in found["citations"]], ["bulletin-1", "bulletin-2"])
+        self.assertEqual(self.find()["citations"], found["citations"])
+
+    def test_tied_licenses_with_conflicting_credit_stay_in_review(self):
+        self.seed()
+        self.amend("bulletin-9", {"credit": "档案室试署名"})
+        found = self.find()
+        self.assertEqual(found["decision"], {"state": "credit_review_required", "issuable": False})
+        self.assertEqual({row["document"] for row in found["citations"]},
+                         {"bulletin-1", "bulletin-2", "bulletin-9"})
+
+    def test_same_day_license_is_primary_and_shifted_original_only_a_note(self):
+        self.seed()
+        basis = self.sample["initial"]["rows"][0]
+        shifted = basis | {"record": basis["record"] | {"print_days": [31, 41]}}
+        same_day = basis | {"document": "bulletin-9", "record": basis["record"] | {
+            "quotation": "周年特刊第 4 至 7 版可再刊旧码头底片，署名为《河埠报》旧照库 / 郑禾。（更正版）"}}
+        self.patch("noon-edition", [shifted, same_day])
+        decided = self.find()
+        self.assertEqual(decided["decision"]["state"], "placement_reusable")
+        self.assertNotIn("alternate_licenses", decided["decision"])
+        self.assertEqual([row["document"] for row in decided["citations"]], ["bulletin-9", "bulletin-2"])
+        moved = self.find(print_day=31)
+        self.assertEqual(moved["decision"]["state"], "placement_reusable")
+        self.assertEqual(moved["decision"]["print_day"], 31)
+        self.assertEqual(moved["decision"]["alternate_licenses"], ["bulletin-9"])
+        self.assertEqual([row["document"] for row in moved["citations"]], ["bulletin-1", "bulletin-2"])
+        self.assertEqual(self.find(print_day=31)["citations"], moved["citations"])

@@ -14,6 +14,7 @@ def configure(db):
     db.execute("""CREATE TABLE IF NOT EXISTS saved_questions (
         file TEXT NOT NULL REFERENCES question_files(id), turn INTEGER NOT NULL,
         request TEXT NOT NULL, proof TEXT NOT NULL, edition TEXT, epoch INTEGER NOT NULL,
+        citations TEXT NOT NULL DEFAULT '[]',
         PRIMARY KEY(file,turn)
     )""")
     db.execute("""CREATE TABLE IF NOT EXISTS evidence_copies (
@@ -21,6 +22,9 @@ def configure(db):
         status TEXT NOT NULL CHECK(status IN ('pending','issued','withdrawn')), proof TEXT NOT NULL,
         FOREIGN KEY(file,turn) REFERENCES saved_questions(file,turn)
     )""")
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(saved_questions)")}
+    if "citations" not in columns:
+        db.execute("ALTER TABLE saved_questions ADD COLUMN citations TEXT NOT NULL DEFAULT '[]'")
 
 
 def own_file(db, name, actor):
@@ -47,8 +51,14 @@ def _request(file, question):
 
 
 def _save(db, file, answer, turn):
-    db.execute("INSERT INTO saved_questions VALUES(?,?,?,?,?,?)", (file["id"], turn, encode(answer["query"]),
-               answer["proof"], answer["edition"], answer["profile_epoch"]))
+    citations = []
+    for item in answer["citations"]:
+        row = db.execute("SELECT scope FROM document_revisions WHERE shelf=? AND document=? AND digest=?",
+                         (file["shelf"], item["document"], item["revision"])).fetchone()
+        citations.append(dict(item, scope=row["scope"] if row else ""))
+    db.execute("INSERT INTO saved_questions VALUES(?,?,?,?,?,?,?)",
+               (file["id"], turn, encode(answer["query"]), answer["proof"], answer["edition"],
+                answer["profile_epoch"], encode(citations)))
     db.execute("UPDATE question_files SET last_turn=? WHERE id=?", (turn, file["id"]))
     return {"file": file["id"], "turn": turn} | answer
 
@@ -93,8 +103,13 @@ def reread(db, data):
     releases.fields(data, ("file", "actor", "turn"))
     file = own_file(db, data["file"], data["actor"])
     saved, current = _refresh(db, file, data["turn"])
+    shelf = releases.head(db, file["shelf"])
+    reader = audiences.require(db, shelf, file["actor"], file["channel"])
+    original = [{key: value for key, value in item.items() if key != "scope"}
+                for item in json.loads(saved["citations"]) if reader.permits(item.get("scope", ""))]
     return {"file": file["id"], "turn": saved["turn"], "changed": saved["proof"] != current["proof"],
-            "original_edition": saved["edition"], "original_epoch": saved["epoch"]} | current
+            "original_edition": saved["edition"], "original_epoch": saved["epoch"],
+            "original_citations": original} | current
 
 
 def prepare(db, data):

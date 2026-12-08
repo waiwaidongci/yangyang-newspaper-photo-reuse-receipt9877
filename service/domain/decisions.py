@@ -128,21 +128,24 @@ def decide(question, ranked, reader, channel, hidden, clock):
         suggestion = _suggest_placement(question["placement"], available)
         return result("requested_layout_uncovered", False, area_mm2=area, review_box=suggestion), [row for _, row in available]
     best = min(_preference(row) for row in licenses)
-    principal = [row for row in licenses if _preference(row) == best]
+    tied = [row for row in licenses if _preference(row) == best]
+    principal, alternates = tied[0], tied[1:]
     credit = [row for _, row in ranked if row["payload"]["kind"] == "credit"]
-    sources = principal + credit
-    credits = {row["payload"]["credit"] for row in sources}
+    sources = [principal] + credit
+    credits = {row["payload"]["credit"] for row in tied + credit}
     if len(credits) != 1:
-        return result("credit_review_required", False), sources
-    bound = principal[0]["payload"]["placement"]
+        return result("credit_review_required", False), tied + credit
+    bound = principal["payload"]["placement"]
+    notes = {"alternate_licenses": [row["document"] for row in alternates]} if alternates else {}
     if reader.role == "visitor" and channel == "commemorative-print":
-        return result("editor_review_required", False, page=question["page"]), sources
+        return result("editor_review_required", False, page=question["page"], **notes), sources
     x1, y1, x2, y2 = _bounds(question["placement"])
     a1, b1, a2, b2 = _bounds(bound)
     clearances = {"left": x1-a1, "top": y1-b1, "right": a2-x2, "bottom": b2-y2}
     return result("placement_reusable", True, page=question["page"], area_mm2=area,
                   print_day=question["print_day"], credit=next(iter(credits)),
-                  license_box=bound, clearance_mm=clearances, credit_confirmations=len(credit)), sources
+                  license_box=bound, clearance_mm=clearances, credit_confirmations=len(credit),
+                  **notes), sources
 
 
 def narrow(scored):
